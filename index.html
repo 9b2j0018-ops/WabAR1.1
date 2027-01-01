@@ -1,0 +1,177 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Compass WebAR — 招財貓立體擴增</title>
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <style>
+    :root {
+      --depth-px: 62px;
+    }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #090814;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .hud {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 16px;
+      z-index: 10;
+    }
+    .pill {
+      align-self: center;
+      pointer-events: auto;
+      background: rgba(15, 13, 30, 0.76);
+      color: #f6e7c1;
+      border: 1px solid rgba(246, 231, 193, 0.35);
+      backdrop-filter: blur(8px);
+      border-radius: 999px;
+      padding: 8px 16px;
+      font-size: 14px;
+      text-align: center;
+    }
+    .controls {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+      flex-wrap: wrap;
+      pointer-events: auto;
+    }
+    button, .slider-box {
+      background: rgba(15, 13, 30, 0.82);
+      color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      border-radius: 12px;
+      padding: 10px 14px;
+      font-size: 14px;
+      backdrop-filter: blur(8px);
+    }
+    button {
+      cursor: pointer;
+    }
+    button:hover {
+      border-color: rgba(246, 231, 193, 0.6);
+    }
+    .slider-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .fallback {
+      position: fixed;
+      inset: 0;
+      display: none;
+      place-items: center;
+      background: radial-gradient(circle at center, #22193d, #090814 75%);
+      z-index: 5;
+    }
+    .fallback.active {
+      display: grid;
+    }
+    .stage {
+      position: relative;
+      width: min(92vw, 760px);
+      aspect-ratio: 16 / 9;
+      perspective: 900px;
+      transform-style: preserve-3d;
+    }
+    .stage video, .stage img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 12px;
+      transition: transform 0.12s ease-out, opacity 0.12s ease-out;
+      will-change: transform, opacity;
+    }
+    .stage video {
+      object-fit: cover;
+    }
+    .stage img {
+      object-fit: contain;
+      pointer-events: none;
+    }
+    #previewGold {
+      opacity: 0;
+      z-index: 2;
+    }
+    #previewLight {
+      z-index: 3;
+      transform: translateZ(var(--depth-px)) scale(1.04);
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div class="pill" id="status">請將相機對準羅盤影像（compass.jpeg）</div>
+    <div class="controls">
+      <button id="toggleSound" type="button">開啟聲音</button>
+      <button id="togglePreview" type="button">切換 2.5D 預覽</button>
+      <button id="replayBtn" type="button">重播影片</button>
+      <label class="slider-box">
+        景深
+        <input id="depthRange" type="range" min="0.05" max="0.55" step="0.01" value="0.28" />
+      </label>
+    </div>
+  </div>
+
+  <!-- 無實體辨識圖或電腦測試用 2.5D 預覽 -->
+  <div class="fallback" id="fallback">
+    <div class="stage" id="previewStage">
+      <video id="previewVideo" src="./cat.mp4" playsinline webkit-playsinline loop muted autoplay></video>
+      <img id="previewGold" src="./gold.png" alt="金幣爆發層" />
+      <img id="previewLight" src="./light.png" alt="前景光環框" />
+    </div>
+  </div>
+
+  <a-scene
+    id="arScene"
+    mindar-image="imageTargetSrc: ./targets.mind; autoStart: true; uiScanning: no; uiLoading: no;"
+    color-space="sRGB"
+    renderer="colorManagement: true, physicallyCorrectLights: true, alpha: true"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false"
+  >
+    <a-assets>
+      <video id="arVideo" src="./cat.mp4" preload="auto" loop="true" crossorigin="anonymous" playsinline webkit-playsinline muted></video>
+      <img id="arLight" src="./light.png" crossorigin="anonymous" />
+      <img id="arGold" src="./gold.png" crossorigin="anonymous" />
+    </a-assets>
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <a-entity id="targetEntity" mindar-image-target="targetIndex: 0">
+      <!-- 底層：16:9 影片 -->
+      <a-video src="#arVideo" width="1.6" height="0.9" position="0 0 0"></a-video>
+
+      <!-- 中景／爆發層：gold.png 依時間軸淡入並向前衝出 -->
+      <a-plane
+        id="coinsPlane"
+        src="#arGold"
+        width="1.75"
+        height="0.98"
+        position="0 0 0.15"
+        scale="0.75 0.75 1"
+        material="transparent: true; opacity: 0; alphaTest: 0.01; depthWrite: false;"
+      ></a-plane>
+
+      <!-- 前景層：light.png 外框景深 -->
+      <a-plane
+        id="lightPlane"
+        src="#arLight"
+        width="1.68"
+        height="0.95"
+        position="0 0 0.28"
+        material="transparent: true; alphaTest: 0.01; depthWrite: false;"
+      ></a-plane>
+    </a-entity>
