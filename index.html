@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Compass WebAR</title>
+  <script src="https://aframe.io/releases/1.5.0/aframe.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+  <style>
+    :root { --depth-px: 62px; }
+    html, body {
+      margin: 0; width: 100%; height: 100%; overflow: hidden;
+      background: #090814; color: #fff; font-family: system-ui, -apple-system, sans-serif;
+    }
+    body.ar-active {
+      background: transparent;
+    }
+    /* 確保 MindAR 鏡頭影片在底層、A-Frame 畫布透明疊加 */
+    body > video {
+      position: fixed !important; inset: 0 !important;
+      width: 100vw !important; height: 100vh !important;
+      object-fit: cover !important; z-index: 0 !important;
+    }
+    a-scene.a-canvas, .a-canvas {
+      position: fixed !important; inset: 0 !important;
+      width: 100vw !important; height: 100vh !important;
+      background: transparent !important; z-index: 2 !important;
+    }
+    .hud {
+      position: fixed; inset: 0; pointer-events: none;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: 16px; z-index: 10;
+    }
+    .pill {
+      align-self: center; pointer-events: auto; max-width: 92vw;
+      background: rgba(15, 13, 30, 0.82); color: #f6e7c1;
+      border: 1px solid rgba(246, 231, 193, 0.35); backdrop-filter: blur(8px);
+      border-radius: 999px; padding: 8px 16px; font-size: 14px; text-align: center;
+      word-break: break-word;
+    }
+    .reticle-wrap {
+      position: fixed; inset: 0; pointer-events: none; z-index: 4;
+      display: grid; place-items: center; transition: opacity 0.25s ease;
+    }
+    .reticle-wrap.hidden { opacity: 0; }
+    .reticle {
+      width: min(68vw, 420px); aspect-ratio: 16 / 9;
+      border: 1.5px dashed rgba(246, 231, 193, 0.65);
+      border-radius: 16px; box-shadow: 0 0 0 9999px rgba(9, 8, 20, 0.22);
+      position: relative;
+    }
+    .reticle::after {
+      content: "將羅盤放入框內（橫式請退後一點）";
+      position: absolute; left: 50%; bottom: -30px; transform: translateX(-50%);
+      white-space: nowrap; font-size: 12px; color: rgba(246, 231, 193, 0.9);
+      text-shadow: 0 1px 6px rgba(0, 0, 0, 0.8);
+    }
+    .controls { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; pointer-events: auto; }
+    button, .slider-box {
+      background: rgba(15, 13, 30, 0.86); color: #fff;
+      border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 12px;
+      padding: 10px 14px; font-size: 14px; backdrop-filter: blur(8px);
+    }
+    button { cursor: pointer; }
+    .slider-box { display: flex; align-items: center; gap: 8px; }
+    .fallback {
+      position: fixed; inset: 0; display: none; place-items: center;
+      background: radial-gradient(circle at center, #22193d, #090814 75%); z-index: 6;
+    }
+    .fallback.active { display: grid; }
+    .stage {
+      position: relative; width: min(92vw, 760px); aspect-ratio: 16 / 9;
+      perspective: 900px; transform-style: preserve-3d;
+    }
+    .stage video, .stage img {
+      position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 12px;
+      transition: transform 0.12s ease-out, opacity 0.12s ease-out; will-change: transform, opacity;
+    }
+    .stage video { object-fit: cover; }
+    .stage img { object-fit: contain; pointer-events: none; }
+    #previewGold { opacity: 0; z-index: 2; }
+    #previewLight { z-index: 3; transform: translateZ(var(--depth-px)) scale(1.04); }
+  </style>
+</head>
+<body>
+  <div class="reticle-wrap" id="reticleWrap">
+    <div class="reticle"></div>
+  </div>
+
+  <div class="hud">
+    <div class="pill" id="status">正在初始化相機與辨識檔（compass.mind）...</div>
+    <div class="controls">
+      <button id="toggleSound" type="button">開啟聲音</button>
+      <button id="togglePreview" type="button">切換 2.5D 預覽</button>
+      <button id="replayBtn" type="button">重播影片</button>
+      <label class="slider-box">
+        景深
+        <input id="depthRange" type="range" min="0.05" max="0.55" step="0.01" value="0.28" />
+      </label>
+    </div>
+  </div>
+
+  <div class="fallback" id="fallback">
+    <div class="stage" id="previewStage">
+      <video id="previewVideo" src="./cat.mp4" playsinline webkit-playsinline loop muted autoplay></video>
+      <img id="previewGold" src="./gold.png" alt="金幣去背層" />
+      <img id="previewLight" src="./light.png" alt="光環去背層" />
+    </div>
+  </div>
+
+  <a-scene
+    id="arScene"
+    mindar-image="imageTargetSrc: ./compass.mind; autoStart: true; uiScanning: no; uiLoading: no; filterMinCF: 0.0001; filterBeta: 0.001; warmupTolerance: 3; missTolerance: 5;"
+    color-space="sRGB"
+    renderer="colorManagement: true; alpha: true"
+    vr-mode-ui="enabled: false"
+    device-orientation-permission-ui="enabled: false"
+  >
+    <a-assets timeout="15000">
+      <video id="arVideo" src="./cat.mp4" preload="metadata" loop="true" crossorigin="anonymous" playsinline webkit-playsinline muted></video>
+      <img id="arLight" src="./light.png" crossorigin="anonymous" />
+      <img id="arGold" src="./gold.png" crossorigin="anonymous" />
+    </a-assets>
+
+    <a-camera position="0 0 0" look-controls="enabled: false"></a-camera>
+
+    <a-entity id="targetEntity" mindar-image-target="targetIndex: 0">
+      <a-video src="#arVideo" width="1.6" height="0.9" position="0 0 0"></a-video>
+      <a-plane
+        id="coinsPlane"
+        src="#arGold"
+        width="1.75"
+        height="0.98"
+        position="0 0 0.15"
+        scale="0.75 0.75 1"
+        material="transparent: true; opacity: 0; alphaTest: 0.01; depthWrite: false;"
+      ></a-plane>
+      <a-plane
+        id="lightPlane"
+        src="#arLight"
+        width="1.68"
+        height="0.95"
+        position="0 0 0.28"
+        material="transparent: true; alphaTest: 0.01; depthWrite: false;"
+      ></a-plane>
+    </a-entity>
+  </a-scene>
+
+  <script>
+    const CONFIG = {
+      gold: { minorStart: 3.8, minorEnd: 5.8, burstStart: 9.6, burstEnd: 12.6 }
+    };
+    const statusEl = document.getElementById('status');
+    const reticleWrap = document.getElementById('reticleWrap');
+    const arScene = document.getElementById('arScene');
+    const assetsEl = document.querySelector('a-assets');
+    const arVideo = document.getElementById('arVideo');
+    const previewVideo = document.getElementById('previewVideo');
+    const previewGold = document.getElementById('previewGold');
+    const previewLight = document.getElementById('previewLight');
+    const coinsPlane = document.getElementById('coinsPlane');
+    const lightPlane = document.getElementById('lightPlane');
+    const fallbackEl = document.getElementById('fallback');
+    const previewStage = document.getElementById('previewStage');
+    const depthRange = document.getElementById('depthRange');
+    const targetEntity = document.getElementById('targetEntity');
+    const toggleSoundBtn = document.getElementById('toggleSound');
+
+    let isMuted = true, previewMode = false, tiltX = 0, tiltY = 0, arReadyFired = false;
+
+    function setStatus(msg) {
+      statusEl.textContent = msg;
+    }
+
+    function resetGoldLayer() {
+      coinsPlane.setAttribute('material', 'transparent: true; opacity: 0; alphaTest: 0.01; depthWrite: false;');
+      coinsPlane.setAttribute('scale', '0.75 0.75 1');
+      previewGold.style.opacity = '0';
+    }
+
+    function computeGoldTimeline(t, baseDepth) {
+      let opacity = 0, scale = 0.75, z = baseDepth;
+      if (t >= CONFIG.gold.minorStart && t < CONFIG.gold.minorEnd) {
+        const p = (t - CONFIG.gold.minorStart) / (CONFIG.gold.minorEnd - CONFIG.gold.minorStart);
+        opacity = Math.sin(p * Math.PI) * 0.4;
+        scale = 0.9 + p * 0.12;
+        z = baseDepth + 0.08 + p * 0.08;
+      } else if (t >= CONFIG.gold.burstStart && t < CONFIG.gold.burstEnd) {
+        const p = Math.min((t - CONFIG.gold.burstStart) / 0.8, 1);
+        const fadeOut = t > 11.6 ? Math.max(0, 1 - (t - 11.6) / 1.0) : 1;
+        opacity = p * fadeOut;
+        scale = 0.7 + p * 0.55;
+        z = baseDepth + 0.12 + p * 0.35;
+      }
+      return { opacity, scale, z };
+    }
+
+    function applyPreviewTransforms() {
+      const baseDepth = parseFloat(depthRange.value);
+      const baseDepthPx = Math.round(baseDepth * 220);
+      const gold = computeGoldTimeline(previewVideo.currentTime, baseDepth);
+      const goldDepthPx = Math.round((gold.z - baseDepth) * 260 + baseDepthPx * 0.55);
+      previewVideo.style.transform = `rotateY(${tiltX * 10}deg) rotateX(${-tiltY * 10}deg)`;
+      previewGold.style.opacity = gold.opacity.toFixed(2);
+      previewGold.style.transform = `translate3d(${tiltX * 18}px, ${tiltY * 14}px, ${goldDepthPx}px) rotateY(${tiltX * 13}deg) rotateX(${-tiltY * 13}deg) scale(${gold.scale.toFixed(2)})`;
+      previewLight.style.transform = `translate3d(${tiltX * 24}px, ${tiltY * 18}px, ${baseDepthPx}px) rotateY(${tiltX * 16}deg) rotateX(${-tiltY * 16}deg) scale(1.05)`;
+    }
+
+    function syncArCoins() {
+      const baseDepth = parseFloat(depthRange.value);
+      const gold = computeGoldTimeline(arVideo.currentTime, baseDepth);
+      coinsPlane.setAttribute('material', `transparent: true; opacity: ${gold.opacity.toFixed(2)}; alphaTest: 0.01; depthWrite: false;`);
+      coinsPlane.setAttribute('scale', `${gold.scale.toFixed(2)} ${gold.scale.toFixed(2)} 1`);
+      coinsPlane.setAttribute('position', `0 0 ${gold.z.toFixed(2)}`);
+    }
+
+    function syncLoop() {
+      if (previewMode) applyPreviewTransforms();
+      else if (!arVideo.paused) syncArCoins();
+      requestAnimationFrame(syncLoop);
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setStatus('此瀏覽器不支援相機 API（需 HTTPS 與外部 Safari）');
+    }
+
+    fetch('./compass.mind', { method: 'HEAD' })
+      .then((res) => {
+        if (!res.ok) setStatus(`找不到 compass.mind（HTTP ${res.status}）`);
+      })
+      .catch(() => setStatus('無法存取 compass.mind，請確認路徑與 HTTPS'));
+
+    assetsEl.addEventListener('timeout', () => setStatus('素材載入逾時，請檢查 cat.mp4、light.png、gold.png'));
+    arVideo.addEventListener('error', () => setStatus('cat.mp4 載入失敗'));
+    document.getElementById('arLight').addEventListener('error', () => setStatus('light.png 載入失敗'));
+    document.getElementById('arGold').addEventListener('error', () => setStatus('gold.png 載入失敗'));
+
+    arScene.addEventListener('arReady', () => {
+      arReadyFired = true;
+      document.body.classList.add('ar-active');
+      if (!previewMode) {
+        reticleWrap.classList.remove('hidden');
+        setStatus('相機已啟動，請將羅盤放入框內（compass.mind）');
+      }
+    });
+    arScene.addEventListener('arError', (e) => {
+      const detail = e?.detail?.error || e?.detail || '相機權限或辨識檔錯誤';
+      setStatus(`AR 啟動失敗：${detail}`);
+    });
+
+    setTimeout(() => {
+      if (!arReadyFired && !previewMode) {
+        setStatus('初始化逾時：請檢查 Safari 相機權限或改用「切換 2.5D 預覽」');
+      }
+    }, 8000);
+
+    window.addEventListener('error', (e) => {
+      if (e?.message) setStatus(`錯誤：${e.message}`);
+    });
+
+    window.addEventListener('orientationchange', () => {
+      if (!previewMode) {
+        setStatus('偵測到螢幕轉向，請重新對準羅盤中心');
+      }
+    });
+
+    depthRange.addEventListener('input', (e) => {
+      const z = parseFloat(e.target.value);
+      lightPlane.setAttribute('position', `0 0 ${z}`);
+      document.documentElement.style.setProperty('--depth-px', `${Math.round(z * 220)}px`);
+      syncArCoins(); applyPreviewTransforms();
+    });
+
+    toggleSoundBtn.addEventListener('click', () => {
+      isMuted = !isMuted;
+      arVideo.muted = previewVideo.muted = isMuted;
+      toggleSoundBtn.textContent = isMuted ? '開啟聲音' : '靜音';
+      if (!isMuted) (previewMode ? previewVideo : arVideo).play().catch(() => {});
+    });
+
+    document.getElementById('togglePreview').addEventListener('click', () => {
+      previewMode = !previewMode;
+      fallbackEl.classList.toggle('active', previewMode);
+      reticleWrap.classList.toggle('hidden', previewMode);
+      if (previewMode) {
+        arVideo.pause(); previewVideo.play().catch(() => {});
+        setStatus('2.5D 預覽模式（移動滑鼠或手指看景深與時間軸）');
+      } else {
+        previewVideo.pause();
+        reticleWrap.classList.remove('hidden');
+        setStatus('請將相機對準羅盤影像（compass.mind）');
+      }
+    });
+
+    document.getElementById('replayBtn').addEventListener('click', () => {
+      const activeVideo = previewMode ? previewVideo : arVideo;
+      resetGoldLayer();
+      activeVideo.currentTime = 0; activeVideo.play().catch(() => {});
+    });
+
+    arVideo.addEventListener('seeking', resetGoldLayer);
+
+    previewStage.addEventListener('pointermove', (e) => {
+      const rect = previewStage.getBoundingClientRect();
+      tiltX = (e.clientX - rect.left) / rect.width - 0.5;
+      tiltY = (e.clientY - rect.top) / rect.height - 0.5;
+      applyPreviewTransforms();
+    });
+
+    previewStage.addEventListener('pointerleave', () => { tiltX = tiltY = 0; applyPreviewTransforms(); });
+
+    targetEntity.addEventListener('targetFound', () => {
+      reticleWrap.classList.add('hidden');
+      setStatus('已辨識 compass.mind，播放中');
+      arVideo.play().catch(() => {});
+    });
+
+    targetEntity.addEventListener('targetLost', () => {
+      resetGoldLayer();
+      reticleWrap.classList.remove('hidden');
+      setStatus('目標跑出畫面，重新對準羅盤');
+      arVideo.pause();
+    });
+
+    requestAnimationFrame(syncLoop);
+  </script>
+</body>
+</html>
